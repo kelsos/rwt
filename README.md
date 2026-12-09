@@ -127,6 +127,26 @@ moved worktree with `rwt setup <name> --only uv` (or a full `rwt setup
 <name>`). Claude's per-project memory is keyed by path too: the old
 `~/.claude/projects/<slug>` directories are not carried over to the new paths.
 
+**Do not run `pnpm dev:web --prune` right after the move.** Each dev:web
+instance keeps a sidecar (`~/.local/share/rotki-dev/<instance>/.rotki-instance.json`)
+recording the worktree that last started it. After the move those paths are
+stale, so `dev:web --list` shows the instances as `missing` and `--prune`
+offers to delete their data directories, which can hold gigabytes of synced
+data. The app rewrites the path every time `dev:web` starts, so re-pointing an
+instance is just starting it once from its new location:
+
+```sh
+rwt doctor                       # lists each moved instance: old path -> new path
+cd .claude/worktrees/<worktree>/frontend
+pnpm dev:web                     # stop it once it is up; the sidecar now has the new path
+```
+
+`rwt doctor` matches a stale sidecar to its new worktree by the worktree's
+`INSTANCE_NAME`, then by branch, then by directory name, and `rwt ls` repeats
+the warning while any remain. rwt only reads the sidecars and never edits
+them. Instances whose worktree really is gone are listed separately; those are
+the ones `--prune` is for.
+
 ## Commands
 
 ```
