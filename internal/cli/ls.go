@@ -29,9 +29,20 @@ func lsCmd() *cobra.Command {
 				return err
 			}
 			if live {
-				return lsLive(wts)
+				err = lsLive(wts)
+			} else {
+				err = lsPlain(wts)
 			}
-			return lsPlain(wts)
+			// A worktree moved under a dev:web instance is one `--prune` away
+			// from losing that instance's data, so say so wherever it shows.
+			if instances, rerr := rotki.ReadInstances(); rerr == nil {
+				moved, _ := strandedInstances(instances, wts)
+				if len(moved) > 0 {
+					fmt.Fprintln(os.Stderr)
+					printMovedInstances(os.Stderr, moved)
+				}
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&live, "live", false, "also show each instance's slot, dev port and running state")
@@ -56,13 +67,13 @@ func lsPlain(wts []git.Worktree) error {
 }
 
 // worktreeKind says who a worktree belongs to: a long-lived base, one rwt made
-// (a <prefix>-<name> dir), one Claude Code made (any other dir in a
-// .claude/worktrees folder), or something else git knows about.
+// (a <prefix>-<name> dir on branch <prefix>/<name>), one Claude Code made (any
+// other dir in a .claude/worktrees folder), or something else git knows about.
 func worktreeKind(w git.Worktree) string {
 	switch {
 	case isLongLived(w.Path, w.Branch):
 		return "base"
-	case isRwtDir(filepath.Base(w.Path)):
+	case isRwtWorktree(filepath.Base(w.Path), w.Branch):
 		return "rwt"
 	case rotki.IsClaudeWorktree(w.Path):
 		return "claude"
@@ -71,13 +82,12 @@ func worktreeKind(w git.Worktree) string {
 	}
 }
 
-func isRwtDir(dir string) bool {
-	for _, p := range rotki.Prefixes {
-		if strings.HasPrefix(dir, p+"-") {
-			return true
-		}
-	}
-	return false
+// isRwtWorktree checks the pairing rwt new always makes. The dir name alone is
+// not enough: Claude Code names worktrees after their task, which often starts
+// with fix- or feat- too.
+func isRwtWorktree(dir, branch string) bool {
+	prefix, name, ok := strings.Cut(branch, "/")
+	return ok && rotki.IsPrefix(prefix) && dir == rotki.WorktreeDir(prefix, name)
 }
 
 // lsLive augments the listing with live dev:web state read from the app's port

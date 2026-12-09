@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,5 +278,96 @@ func TestResolveAmbiguousBranch(t *testing.T) {
 	_, err := resolveWorktree(context.Background(), "twin")
 	if err == nil || !strings.Contains(err.Error(), "several") {
 		t.Errorf("resolveWorktree(\"twin\") err = %v, want an ambiguity error", err)
+	}
+}
+
+func writeSidecar(t *testing.T, parent, name, branch, worktree string, version int) {
+	t.Helper()
+	writeFile(t, filepath.Join(parent, name, ".rotki-instance.json"), fmt.Sprintf(
+		`{"version":%d,"name":%q,"portSlot":1,"branch":%q,"worktreePath":%q}`,
+		version, name, branch, worktree))
+}
+
+// TestStrandedInstances covers the migration hazard: dev:web sidecars still
+// name a worktree's old path, so the app would prune their data. rwt must spot
+// which ones moved (and where) without writing anything.
+func TestStrandedInstances(t *testing.T) {
+	clearGitEnv(t)
+	clone, _ := setupNested(t)
+	t.Setenv("RWT_UMBRELLA", clone)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	parent := t.TempDir()
+	t.Setenv("ROTKI_DEV_INSTANCES_DIR", parent)
+	stubHeavy(t)
+
+	if err := runCLI(t, "new", "demo"); err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	worktrees := filepath.Join(clone, ".claude", "worktrees")
+	demo := filepath.Join(worktrees, "feat-demo")
+	owl := filepath.Join(worktrees, "owl")
+	gitRun(t, clone, "worktree", "add", "-q", "-b", "claude/owl", owl, "upstream/develop")
+
+	old := "/old/rotki/rotki"
+	writeSidecar(t, parent, "demo", "", old+"/feat-demo", 1)                               // by INSTANCE_NAME
+	writeSidecar(t, parent, "owl-ui", "claude/owl", old+"/develop/.claude/worktrees/x", 1) // by branch
+	writeSidecar(t, parent, "dead", "feat/dead", old+"/feat-dead", 1)                      // nothing matches
+	writeSidecar(t, parent, "home", "develop", clone, 1)                                   // still current
+	writeSidecar(t, parent, "future", "", old+"/feat-demo", 2)                             // unknown version
+	if err := os.MkdirAll(filepath.Join(parent, "nosidecar"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	instances, err := rotki.ReadInstances()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instances) != 4 {
+		t.Fatalf("ReadInstances = %d entries, want 4: %+v", len(instances), instances)
+	}
+	wts, err := git.List(context.Background(), clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, gone := strandedInstances(instances, wts)
+	got := map[string]string{}
+	for _, m := range moved {
+		got[m.Name] = m.New
+	}
+	if len(got) != 2 || !rotki.SamePath(got["demo"], demo) || !rotki.SamePath(got["owl-ui"], owl) {
+		t.Errorf("moved = %+v, want demo -> %s and owl-ui -> %s", moved, demo, owl)
+	}
+	if len(gone) != 1 || gone[0].Name != "dead" {
+		t.Errorf("gone = %+v, want only dead", gone)
+	}
+
+	var out strings.Builder
+	reportInstances(&out, wts)
+	for _, want := range []string{"moved (2)", "demo: " + old + "/feat-demo -> ", "gone (1): dead", "--prune"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report missing %q:\n%s", want, out.String())
+		}
+	}
+	if err := runCLI(t, "ls"); err != nil {
+		t.Errorf("ls: %v", err)
+	}
+}
+
+func TestWorktreeKind(t *testing.T) {
+	t.Setenv("RWT_UMBRELLA", t.TempDir())
+	for _, c := range []struct {
+		path, branch, want string
+	}{
+		{"/u/feat-x", "feat/x", "rwt"},
+		{"/u/.claude/worktrees/chore-y", "chore/y", "rwt"},
+		// Named like rwt's, but the branch does not pair with it.
+		{"/u/develop/.claude/worktrees/fix-i18n-2cb8c6", "fix/i18n", "claude"},
+		{"/u/.claude/worktrees/happy-fox", "claude/happy-fox", "claude"},
+		{"/u/.claude/worktrees/bugfixes", "bugfixes", "base"},
+		{"/elsewhere/thing", "feat/other", "other"},
+	} {
+		if got := worktreeKind(git.Worktree{Path: c.path, Branch: c.branch}); got != c.want {
+			t.Errorf("worktreeKind(%s, %s) = %q, want %q", c.path, c.branch, got, c.want)
+		}
 	}
 }

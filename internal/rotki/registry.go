@@ -90,3 +90,56 @@ func ReadSlots() (map[string]int, error) {
 	}
 	return idx.Slots, nil
 }
+
+// instanceSidecarFilename mirrors SIDECAR_FILENAME in the app's sidecar.ts: each
+// instance directory under InstanceParentDir carries one, recording which
+// worktree last started it.
+const (
+	instanceSidecarFilename = ".rotki-instance.json"
+	instanceSidecarVersion  = 1
+)
+
+// Instance is the part of an app instance sidecar rwt reads. The app rewrites
+// WorktreePath to the worktree's top level every time dev:web starts there, so
+// a moved worktree leaves its instance pointing at the old path until then.
+type Instance struct {
+	Name         string `json:"name"`
+	Branch       string `json:"branch"`
+	WorktreePath string `json:"worktreePath"`
+	PortSlot     int    `json:"portSlot"`
+	Version      int    `json:"version"`
+}
+
+// ReadInstances lists the dev:web instances that have a readable sidecar of the
+// version rwt understands, the same set the app itself would list with
+// metadata. A missing instance parent means no instances. Read-only, like
+// ReadSlots: rwt never writes the app's instance state.
+func ReadInstances() ([]Instance, error) {
+	parent := InstanceParentDir()
+	if parent == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(parent)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Instance
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(parent, e.Name(), instanceSidecarFilename))
+		if err != nil {
+			continue
+		}
+		var inst Instance
+		if json.Unmarshal(data, &inst) != nil || inst.Version != instanceSidecarVersion || inst.Name == "" {
+			continue
+		}
+		out = append(out, inst)
+	}
+	return out, nil
+}
