@@ -54,6 +54,79 @@ file > nothing. State is stored in `~/.config/rwt/config.json` (honoring
 }
 ```
 
+### Layouts
+
+rwt reads the configured path in one of two layouts and picks between them on
+its own: if `<path>/.git` is a directory, the path is the main clone (nested);
+otherwise it is the umbrella folder. Nothing else needs configuring, and
+`rwt config` and `rwt doctor` print which one they found.
+
+Umbrella (the original layout). The configured path is a plain folder, the main
+clone sits in `develop/`, and every other worktree is its sibling:
+
+```
+rotki/rotki/
+├── develop/            main clone, on develop
+├── bugfixes/
+├── master/
+└── feat-dark-mode/     rwt new dark-mode
+```
+
+Nested. The configured path is the main clone itself, on `develop`, and every
+other worktree (the long-lived `bugfixes` and `master` included) lives in
+`.claude/worktrees/`, which is where Claude Code creates its own:
+
+```
+rotki/rotki/            main clone, on develop
+└── .claude/worktrees/
+    ├── bugfixes/
+    ├── master/
+    ├── feat-dark-mode/ rwt new dark-mode
+    └── happy-fox/      a Claude Code worktree (branch claude/happy-fox)
+```
+
+`.claude/worktrees/` must be ignored by git, or each worktree shows up as
+untracked content in the clone. rotki's `.gitignore` already does this;
+`rwt doctor` checks it.
+
+In both layouts `rwt ls` lists every worktree git knows about with a `KIND`
+column (`base`, `rwt`, `claude`, `other`), so Claude Code worktrees show up
+next to rwt's. Any command that takes a name resolves it by directory
+(`feat-dark-mode`), by bare name (`dark-mode`), by branch (`claude/happy-fox`)
+or by the last segment of the branch (`happy-fox`). A name that matches more
+than one worktree is an error, not a guess. `develop` always means the main
+clone.
+
+#### Migrating from umbrella to nested
+
+Stop the dev servers and editor or Claude sessions running in any of the
+worktrees first: every path changes. Then move the clone up a level, move the
+other worktrees into it, and let git fix its pointers in both directions:
+
+```sh
+cd ~/development/repos/rotki
+mv rotki rotki.old
+mv rotki.old/develop rotki
+mkdir -p rotki/.claude/worktrees
+mv rotki.old/* rotki/.claude/worktrees/
+rmdir rotki.old
+cd rotki
+git worktree repair .claude/worktrees/*
+git worktree list   # every entry should point at its new path
+```
+
+`rwt config path` stays the same (`~/development/repos/rotki/rotki`), and rwt
+switches to the nested layout on its next run. Worktrees Claude Code had
+already made in `develop/.claude/worktrees/` come along with the clone; the
+same `repair` glob covers them, since their pointers into the moved `.git`
+are stale too. `repair` prints a `gitdir incorrect` line for each worktree it
+fixes.
+
+Python virtualenvs record absolute paths in their scripts, so re-warm each
+moved worktree with `rwt setup <name> --only uv` (or a full `rwt setup
+<name>`). Claude's per-project memory is keyed by path too: the old
+`~/.claude/projects/<slug>` directories are not carried over to the new paths.
+
 ## Commands
 
 ```
@@ -77,7 +150,8 @@ rwt version            # print the rwt version (also `rwt --version`)
 rwt completion install [bash|zsh|fish]   # install/update shell completion
 ```
 
-`new` creates `../<prefix>-<name>` off `upstream/<base>` (`develop`→`feat/…`,
+`new` creates `<prefix>-<name>` (next to `develop/`, or in `.claude/worktrees/`
+in the nested layout) off `upstream/<base>` (`develop`→`feat/…`,
 `bugfixes`/`master`→`fix/…`), warms the envs, then — only if the checkout supports it —
 enables dev:web instance mode by appending `INSTANCE_NAME`. It is idempotent:
 re-run to resume after a failed step.
@@ -588,7 +662,7 @@ on Linux open editor handles don't block worktree removal anyway.
 
 ## Environment overrides
 
-- `RWT_UMBRELLA` — path to the `rotki/rotki` umbrella. Takes precedence over the
+- `RWT_UMBRELLA` — path to the `rotki/rotki` umbrella or main clone. Takes precedence over the
   configured path; there is no built-in default (see **Configuration**).
 - `RWT_CARGO_CACHE` — root of the *old* shared cargo cache, which now only
   `rwt clean --cache` and `rwt doctor` look at. Takes precedence over
