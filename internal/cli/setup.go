@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -96,18 +97,72 @@ func resolveWorktree(ctx context.Context, arg string) (string, error) {
 	if filepath.IsAbs(arg) {
 		return arg, nil
 	}
+	// develop is the host, which in the nested layout is the configured path
+	// itself rather than a directory named develop.
+	if arg == rotki.HostWorktree {
+		if host := rotki.HostWorktreePath(); dirExists(host) {
+			return host, nil
+		}
+	}
 	// Try exact dir name first, then prefix-name variants across every known
 	// prefix (not just the --from defaults) so --type worktrees resolve too.
-	umbrella := rotki.UmbrellaRoot()
+	dir := rotki.WorktreesDir()
 	candidates := []string{arg}
 	for _, p := range rotki.Prefixes {
 		candidates = append(candidates, rotki.WorktreeDir(p, arg))
 	}
 	for _, c := range candidates {
-		path := filepath.Join(umbrella, c)
-		if _, err := os.Stat(path); err == nil {
+		if path := filepath.Join(dir, c); dirExists(path) {
 			return path, nil
 		}
 	}
-	return "", fmt.Errorf("no worktree found for %q under %s", arg, umbrella)
+	// Last, ask git. This finds worktrees rwt did not create, such as Claude
+	// Code's (dir <name>, branch claude/<name>), wherever they live.
+	if path, err := resolveFromGit(ctx, arg); path != "" || err != nil {
+		return path, err
+	}
+	return "", fmt.Errorf("no worktree found for %q under %s", arg, dir)
+}
+
+// resolveFromGit matches arg against the worktrees git knows about: first by
+// directory name, then by branch, either whole (claude/foo) or by its last
+// segment (foo). A name that matches more than one worktree is an error rather
+// than a guess. Returns "" and no error when nothing matches.
+func resolveFromGit(ctx context.Context, arg string) (string, error) {
+	wts, err := git.List(ctx, rotki.HostWorktreePath())
+	if err != nil {
+		return "", nil
+	}
+	match := func(pred func(git.Worktree) bool) []string {
+		var out []string
+		for _, w := range wts {
+			if pred(w) {
+				out = append(out, w.Path)
+			}
+		}
+		return out
+	}
+	for _, pred := range []func(git.Worktree) bool{
+		func(w git.Worktree) bool { return rotki.Label(w.Path) == arg },
+		func(w git.Worktree) bool { return w.Branch == arg },
+		func(w git.Worktree) bool {
+			_, last, ok := strings.Cut(w.Branch, "/")
+			return ok && path.Base(last) == arg
+		},
+	} {
+		switch hits := match(pred); len(hits) {
+		case 0:
+			continue
+		case 1:
+			return hits[0], nil
+		default:
+			return "", fmt.Errorf("%q matches several worktrees: %s", arg, strings.Join(hits, ", "))
+		}
+	}
+	return "", nil
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }

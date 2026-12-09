@@ -32,8 +32,10 @@ func newCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "new <name>",
 		Short: "Create a worktree, warm its envs, and enable instance mode",
-		Long: "Creates ../<prefix>-<name> off upstream/<base>, warms uv/cargo/pnpm,\n" +
-			"and (if the checkout supports it) appends INSTANCE_NAME for dev:web\n" +
+		Long: "Creates <prefix>-<name> off upstream/<base> (next to develop/, or in\n" +
+			".claude/worktrees/ when the configured path is the clone itself),\n" +
+			"warms uv/cargo/pnpm, and (if the checkout supports it) appends\n" +
+			"INSTANCE_NAME for dev:web\n" +
 			"instance mode. Idempotent: re-run to resume after a failed step.\n\n" +
 			"<prefix> defaults to the --from base (develop->feat, bugfixes/master->fix);\n" +
 			"override it with --type to use any Conventional Commit type.\n\n" +

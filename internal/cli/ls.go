@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -20,7 +21,7 @@ func lsCmd() *cobra.Command {
 	var live bool
 	cmd := &cobra.Command{
 		Use:   "ls",
-		Short: "List the umbrella's worktrees",
+		Short: "List the worktrees (rwt's, the bases and Claude Code's)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			wts, err := git.List(cmd.Context(), rotki.HostWorktreePath())
@@ -39,7 +40,7 @@ func lsCmd() *cobra.Command {
 
 func lsPlain(wts []git.Worktree) error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "WORKTREE\tBRANCH\tINSTANCE-CAPABLE?\tDIRTY?")
+	fmt.Fprintln(tw, "WORKTREE\tKIND\tBRANCH\tINSTANCE-CAPABLE?\tDIRTY?")
 	for _, w := range wts {
 		cap := "no"
 		if detect.Capability(w.Path).Capable {
@@ -49,9 +50,34 @@ func lsPlain(wts []git.Worktree) error {
 		if w.Dirty {
 			dirty = "dirty"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", filepath.Base(w.Path), branchOrDetached(w.Branch), cap, dirty)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", rotki.Label(w.Path), worktreeKind(w), branchOrDetached(w.Branch), cap, dirty)
 	}
 	return tw.Flush()
+}
+
+// worktreeKind says who a worktree belongs to: a long-lived base, one rwt made
+// (a <prefix>-<name> dir), one Claude Code made (any other dir in a
+// .claude/worktrees folder), or something else git knows about.
+func worktreeKind(w git.Worktree) string {
+	switch {
+	case isLongLived(w.Path, w.Branch):
+		return "base"
+	case isRwtDir(filepath.Base(w.Path)):
+		return "rwt"
+	case rotki.IsClaudeWorktree(w.Path):
+		return "claude"
+	default:
+		return "other"
+	}
+}
+
+func isRwtDir(dir string) bool {
+	for _, p := range rotki.Prefixes {
+		if strings.HasPrefix(dir, p+"-") {
+			return true
+		}
+	}
+	return false
 }
 
 // lsLive augments the listing with live dev:web state read from the app's port
@@ -77,7 +103,7 @@ func lsLive(wts []git.Worktree) error {
 				running = "no" // allocated lazily on first dev:web run
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", filepath.Base(w.Path), branchOrDetached(w.Branch), instance, devPort, running)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", rotki.Label(w.Path), branchOrDetached(w.Branch), instance, devPort, running)
 	}
 	return tw.Flush()
 }

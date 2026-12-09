@@ -216,9 +216,76 @@ func UmbrellaRoot() string {
 	return path
 }
 
-// HostWorktreePath is the develop worktree git worktree commands run from.
+// Layout is how the worktrees sit on disk relative to the configured path.
+type Layout int
+
+const (
+	// LayoutUmbrella: the configured path is a plain folder. develop/ is the main
+	// clone and every other worktree (bugfixes/, master/, feat-x/) sits next to
+	// it.
+	LayoutUmbrella Layout = iota
+	// LayoutNested: the configured path is itself the main clone, checked out on
+	// develop. Every other worktree lives under NestedWorktreesRel, the same
+	// place Claude Code puts its own worktrees.
+	LayoutNested
+)
+
+func (l Layout) String() string {
+	if l == LayoutNested {
+		return "nested (main clone, worktrees in " + NestedWorktreesRel + ")"
+	}
+	return "umbrella (develop/ next to its worktrees)"
+}
+
+// NestedWorktreesRel is where the nested layout keeps every worktree other than
+// the main clone, relative to that clone.
+const NestedWorktreesRel = ".claude/worktrees"
+
+// LayoutOf detects the layout of a configured path: a .git directory means the
+// path is the main clone (nested); anything else is the umbrella folder. A .git
+// FILE marks a linked worktree, not a main clone, so it does not count.
+func LayoutOf(root string) Layout {
+	if root == "" {
+		return LayoutUmbrella
+	}
+	if fi, err := os.Stat(filepath.Join(root, ".git")); err == nil && fi.IsDir() {
+		return LayoutNested
+	}
+	return LayoutUmbrella
+}
+
+// CurrentLayout is the layout of the configured path.
+func CurrentLayout() Layout {
+	return LayoutOf(UmbrellaRoot())
+}
+
+// HostWorktreePath is the main clone git worktree commands run from: the
+// configured path itself in the nested layout, its develop/ in the umbrella one.
 func HostWorktreePath() string {
-	return filepath.Join(UmbrellaRoot(), HostWorktree)
+	root := UmbrellaRoot()
+	if LayoutOf(root) == LayoutNested {
+		return root
+	}
+	return filepath.Join(root, HostWorktree)
+}
+
+// WorktreesDir is the directory holding the non-host worktrees: the umbrella
+// itself, or <clone>/.claude/worktrees in the nested layout.
+func WorktreesDir() string {
+	root := UmbrellaRoot()
+	if LayoutOf(root) == LayoutNested {
+		return filepath.Join(root, NestedWorktreesRel)
+	}
+	return root
+}
+
+// BasePath is the path of a long-lived base worktree (develop, bugfixes,
+// master). develop is the host in both layouts.
+func BasePath(base string) string {
+	if base == HostWorktree {
+		return HostWorktreePath()
+	}
+	return filepath.Join(WorktreesDir(), base)
 }
 
 // WorktreeDir is the on-disk directory name for a worktree, matching the
@@ -227,9 +294,43 @@ func WorktreeDir(prefix, name string) string {
 	return prefix + "-" + name
 }
 
-// WorktreePath is the absolute path of a worktree directory under the umbrella.
+// WorktreePath is the absolute path of an rwt worktree directory.
 func WorktreePath(prefix, name string) string {
-	return filepath.Join(UmbrellaRoot(), WorktreeDir(prefix, name))
+	return filepath.Join(WorktreesDir(), WorktreeDir(prefix, name))
+}
+
+// Label is the short name a worktree is shown and resolved by: develop for the
+// host (whose directory in the nested layout is named after the repo), else
+// the directory name.
+func Label(path string) string {
+	if SamePath(path, HostWorktreePath()) {
+		return HostWorktree
+	}
+	return filepath.Base(path)
+}
+
+// IsClaudeWorktree reports whether path sits directly in a .claude/worktrees
+// directory, which is where Claude Code creates its worktrees (and, in the
+// nested layout, where rwt puts its own).
+func IsClaudeWorktree(path string) bool {
+	return filepath.Base(filepath.Dir(filepath.Clean(path))) == filepath.Base(NestedWorktreesRel) &&
+		filepath.Base(filepath.Dir(filepath.Dir(filepath.Clean(path)))) == filepath.Dir(NestedWorktreesRel)
+}
+
+// SamePath compares two paths after resolving symlinks, so a configured path
+// through a symlink still matches the real path git reports.
+func SamePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return resolve(a) == resolve(b)
+}
+
+func resolve(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // Branch is the full branch name for a worktree (e.g. feat/accounting-overlay).
