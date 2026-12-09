@@ -127,11 +127,13 @@ func resolveWorktree(ctx context.Context, arg string) (string, error) {
 // resolveFromGit matches arg against the worktrees git knows about: first by
 // directory name, then by branch, either whole (claude/foo) or by its last
 // segment (foo). A name that matches more than one worktree is an error rather
-// than a guess. Returns "" and no error when nothing matches.
+// than a guess. Returns "" and no error when nothing matches. A git failure is
+// returned as is: half-repaired worktree links after a move are exactly when
+// this runs, and "not found" would hide the cause.
 func resolveFromGit(ctx context.Context, arg string) (string, error) {
 	wts, err := git.List(ctx, rotki.HostWorktreePath())
 	if err != nil {
-		return "", nil
+		return "", fmt.Errorf("no worktree found for %q, and git could not list worktrees: %w", arg, err)
 	}
 	match := func(pred func(git.Worktree) bool) []string {
 		var out []string
