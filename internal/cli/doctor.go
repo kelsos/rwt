@@ -72,6 +72,9 @@ func doctorCmd() *cobra.Command {
 					if reportCargoCache(cmd.Context()) {
 						ok = false
 					}
+					if wts, err := git.List(cmd.Context(), rotki.HostWorktreePath()); err == nil {
+						reportInstances(os.Stdout, wts)
+					}
 				}
 			}
 
