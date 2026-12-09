@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/kelsos/rwt/internal/config"
 	"github.com/kelsos/rwt/internal/git"
@@ -35,7 +34,7 @@ func refreshCmd() *cobra.Command {
 			}
 
 			for _, base := range rotki.LongLived {
-				wt := filepath.Join(rotki.UmbrellaRoot(), base)
+				wt := rotki.BasePath(base)
 				if _, err := os.Stat(wt); err != nil {
 					fmt.Printf("skip %s: worktree not present\n", base)
 					continue
@@ -66,7 +65,7 @@ func refreshCmd() *cobra.Command {
 				// Seed cold bases so bugfixes/master come up warm.
 				if install.NeedsWarm(wt) {
 					fmt.Printf("%s: cold env, warming...\n", base)
-					if err := install.Run(ctx, wt, install.Opts{}); err != nil {
+					if err := installRun(ctx, wt, install.Opts{}); err != nil {
 						fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 					}
 				}

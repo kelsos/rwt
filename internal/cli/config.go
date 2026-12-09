@@ -241,6 +241,7 @@ func printUmbrella() {
 		suffix = "  [missing!]"
 	}
 	fmt.Printf("umbrella: %s (%s)%s\n", path, source, suffix)
+	fmt.Printf("layout:   %s\n", rotki.LayoutOf(path))
 }
 
 // expandPath resolves a leading ~ and returns an absolute path.

@@ -51,9 +51,19 @@ func doctorCmd() *cobra.Command {
 			check("umbrella configured", configured,
 				"set it once with: rwt config path <dir> (or export RWT_UMBRELLA)")
 			if configured {
+				layout := rotki.LayoutOf(umbrella)
+				fmt.Printf("       layout: %s\n", layout)
 				_, errHost := os.Stat(rotki.HostWorktreePath())
-				check("host worktree present ("+rotki.HostWorktree+")", errHost == nil,
+				check("host worktree present ("+rotki.HostWorktreePath()+")", errHost == nil,
 					"expected umbrella at "+umbrella+" (source: "+source+")")
+				if errHost == nil && layout == rotki.LayoutNested {
+					// The nested layout keeps worktrees inside the clone; without
+					// an ignore rule each one shows up as untracked content.
+					ignored := exec.Command("git", "-C", umbrella, "check-ignore", "-q",
+						rotki.NestedWorktreesRel+"/probe").Run() == nil
+					check(rotki.NestedWorktreesRel+"/ ignored by git", ignored,
+						"add "+rotki.NestedWorktreesRel+"/ to .git/info/exclude")
+				}
 				if errHost == nil {
 					reportHooks(cmd.Context())
 					// A collision is a correctness bug, not an advisory: it
@@ -109,7 +119,7 @@ func reportHooks(ctx context.Context) {
 		}
 	}
 	for _, base := range rotki.LongLived {
-		wt := filepath.Join(rotki.UmbrellaRoot(), base)
+		wt := rotki.BasePath(base)
 		if _, err := os.Stat(wt); err != nil {
 			continue
 		}

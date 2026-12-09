@@ -188,7 +188,8 @@ func isMergedIntoUpstream(ctx context.Context, wt, branch string) bool {
 }
 
 func isLongLived(wt, branch string) bool {
-	return slices.Contains(rotki.LongLived, filepath.Base(wt)) || slices.Contains(rotki.LongLived, branch)
+	return rotki.SamePath(wt, rotki.HostWorktreePath()) ||
+		slices.Contains(rotki.LongLived, filepath.Base(wt)) || slices.Contains(rotki.LongLived, branch)
 }
 
 // branchForWorktree looks up the short branch name for a worktree path.

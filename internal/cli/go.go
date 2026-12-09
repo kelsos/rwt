@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 
 	"github.com/kelsos/rwt/internal/git"
 	"github.com/kelsos/rwt/internal/rotki"
@@ -60,7 +59,7 @@ func completeWorktreeNames(cmd *cobra.Command, args []string, toComplete string)
 	}
 	var names []string
 	for _, w := range wts {
-		names = append(names, filepath.Base(w.Path))
+		names = append(names, rotki.Label(w.Path))
 	}
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
