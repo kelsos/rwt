@@ -308,10 +308,19 @@ func TestStrandedInstances(t *testing.T) {
 	owl := filepath.Join(worktrees, "owl")
 	gitRun(t, clone, "worktree", "add", "-q", "-b", "claude/owl", owl, "upstream/develop")
 
+	// A worktree that already runs an instance of its own.
+	if err := runCLI(t, "new", "other"); err != nil {
+		t.Fatalf("new other: %v", err)
+	}
+	other := filepath.Join(worktrees, "feat-other")
+
 	old := "/old/rotki/rotki"
 	writeSidecar(t, parent, "demo", "", old+"/feat-demo", 1)                               // by INSTANCE_NAME
-	writeSidecar(t, parent, "owl-ui", "claude/owl", old+"/develop/.claude/worktrees/x", 1) // by branch
+	writeSidecar(t, parent, "owl-ui", "claude/owl", old+"/develop/.claude/worktrees/x", 1) // by branch, INSTANCE_NAME unset
+	writeSidecar(t, parent, "legacy", "feat/other", old+"/y", 1)                           // by branch, INSTANCE_NAME differs
+	writeSidecar(t, parent, "nobranch", "", old+"/develop/.claude/worktrees/owl", 1)       // by dir, no branch recorded
 	writeSidecar(t, parent, "dead", "feat/dead", old+"/feat-dead", 1)                      // nothing matches
+	writeSidecar(t, parent, "reused", "feat/gone", old+"/feat-demo", 1)                    // dir reused, branch gone
 	writeSidecar(t, parent, "home", "develop", clone, 1)                                   // still current
 	writeSidecar(t, parent, "future", "", old+"/feat-demo", 2)                             // unknown version
 	if err := os.MkdirAll(filepath.Join(parent, "nosidecar"), 0o755); err != nil {
@@ -322,28 +331,51 @@ func TestStrandedInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(instances) != 4 {
-		t.Fatalf("ReadInstances = %d entries, want 4: %+v", len(instances), instances)
+	if len(instances) != 7 {
+		t.Fatalf("ReadInstances = %d entries, want 7: %+v", len(instances), instances)
 	}
 	wts, err := git.List(context.Background(), clone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	moved, gone := strandedInstances(instances, wts)
-	got := map[string]string{}
+	got := map[string]movedInstance{}
 	for _, m := range moved {
-		got[m.Name] = m.New
+		got[m.Name] = m
 	}
-	if len(got) != 2 || !rotki.SamePath(got["demo"], demo) || !rotki.SamePath(got["owl-ui"], owl) {
-		t.Errorf("moved = %+v, want demo -> %s and owl-ui -> %s", moved, demo, owl)
+	for name, c := range map[string]struct {
+		to      string
+		repoint bool
+	}{
+		"demo": {demo, true}, "owl-ui": {owl, false}, "legacy": {other, false}, "nobranch": {owl, false},
+	} {
+		m, ok := got[name]
+		if !ok || !rotki.SamePath(m.New, c.to) || m.RepointedByDevWeb() != c.repoint {
+			t.Errorf("moved[%s] = %+v (ok %v), want -> %s, re-pointed by dev:web %v", name, m, ok, c.to, c.repoint)
+		}
 	}
-	if len(gone) != 1 || gone[0].Name != "dead" {
-		t.Errorf("gone = %+v, want only dead", gone)
+	if len(got) != 4 {
+		t.Errorf("moved = %+v, want 4 entries", moved)
+	}
+	var goneNames []string
+	for _, g := range gone {
+		goneNames = append(goneNames, g.Name)
+	}
+	if strings.Join(goneNames, ",") != "dead,reused" {
+		t.Errorf("gone = %v, want dead and reused", goneNames)
 	}
 
 	var out strings.Builder
 	reportInstances(&out, wts)
-	for _, want := range []string{"moved (2)", "demo: " + old + "/feat-demo -> ", "gone (1): dead", "--prune"} {
+	for _, want := range []string{
+		"moved (4)",
+		"demo: " + old + "/feat-demo -> ",
+		"re-point: start `pnpm dev:web` once in " + filepath.Join(demo, "frontend"),
+		"re-point: add INSTANCE_NAME=owl-ui to " + filepath.Join(owl, rotki.EnvFileRel),
+		`runs instance "other", so dev:web there will not re-point legacy`,
+		"gone (2): dead, reused",
+		"--prune",
+	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report missing %q:\n%s", want, out.String())
 		}
@@ -369,5 +401,16 @@ func TestWorktreeKind(t *testing.T) {
 		if got := worktreeKind(git.Worktree{Path: c.path, Branch: c.branch}); got != c.want {
 			t.Errorf("worktreeKind(%s, %s) = %q, want %q", c.path, c.branch, got, c.want)
 		}
+	}
+}
+
+// TestResolveReportsGitFailure keeps a broken repo from reading as "not found":
+// right after a move, before git worktree repair, that hides the cause.
+func TestResolveReportsGitFailure(t *testing.T) {
+	clearGitEnv(t)
+	t.Setenv("RWT_UMBRELLA", t.TempDir()) // umbrella layout, no develop/ repo
+	_, err := resolveWorktree(context.Background(), "anything")
+	if err == nil || !strings.Contains(err.Error(), "git could not list worktrees") {
+		t.Errorf("err = %v, want the git failure surfaced", err)
 	}
 }

@@ -152,7 +152,7 @@ func runRmMerged(ctx context.Context, keepBranch, force, purgeMemory, yes bool) 
 
 	fmt.Println("merged worktrees to remove:")
 	for _, w := range merged {
-		fmt.Printf("  %s (%s)\n", filepath.Base(w.Path), w.Branch)
+		fmt.Printf("  %s (%s)\n", rotki.Label(w.Path), w.Branch)
 	}
 	if !yes && !confirmYesNo(fmt.Sprintf("remove these %d worktrees?", len(merged))) {
 		fmt.Println("aborted")
@@ -162,7 +162,7 @@ func runRmMerged(ctx context.Context, keepBranch, force, purgeMemory, yes bool) 
 	var firstErr error
 	for _, w := range merged {
 		if err := tearDownWorktree(ctx, host, w.Path, w.Branch, keepBranch, force, purgeMemory, true); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: %s: %v\n", filepath.Base(w.Path), err)
+			fmt.Fprintf(os.Stderr, "warning: %s: %v\n", rotki.Label(w.Path), err)
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -215,7 +215,7 @@ func branchForWorktree(ctx context.Context, host, wt string) string {
 // The dirty check still applies: landed upstream says nothing about
 // uncommitted edits sitting in the worktree.
 func tearDownWorktree(ctx context.Context, host, wt, branch string, keepBranch, force, purgeMemory, merged bool) error {
-	base := filepath.Base(wt)
+	base := rotki.Label(wt)
 
 	// Never remove a long-lived base.
 	if isLongLived(wt, branch) {
