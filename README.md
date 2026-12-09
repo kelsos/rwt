@@ -105,15 +105,21 @@ other worktrees into it, and let git fix its pointers in both directions:
 
 ```sh
 cd ~/development/repos/rotki
+git -C rotki/develop worktree list   # note which folders are worktrees
+ls -A rotki                          # anything else in here stays behind
 mv rotki rotki.old
 mv rotki.old/develop rotki
 mkdir -p rotki/.claude/worktrees
-mv rotki.old/* rotki/.claude/worktrees/
-rmdir rotki.old
+mv rotki.old/bugfixes rotki.old/master rotki.old/feat-dark-mode rotki/.claude/worktrees/   # each worktree folder
 cd rotki
 git worktree repair .claude/worktrees/*
 git worktree list   # every entry should point at its new path
 ```
+
+Move only the folders `git worktree list` named; a `*` glob would also sweep
+any other folder or file kept in the umbrella into `.claude/worktrees/`. What
+is left in `rotki.old` (notes, `.idea/`, an `.envrc`) is yours to move or
+delete before `rmdir rotki.old`.
 
 `rwt config path` stays the same (`~/development/repos/rotki/rotki`), and rwt
 switches to the nested layout on its next run. Worktrees Claude Code had
@@ -132,20 +138,30 @@ instance keeps a sidecar (`~/.local/share/rotki-dev/<instance>/.rotki-instance.j
 recording the worktree that last started it. After the move those paths are
 stale, so `dev:web --list` shows the instances as `missing` and `--prune`
 offers to delete their data directories, which can hold gigabytes of synced
-data. The app rewrites the path every time `dev:web` starts, so re-pointing an
-instance is just starting it once from its new location:
+data. The app rewrites the path every time `dev:web` starts, but it picks the
+instance from the worktree's `INSTANCE_NAME`, so starting it re-points an
+instance only from a worktree whose `INSTANCE_NAME` is that instance:
 
 ```sh
-rwt doctor                       # lists each moved instance: old path -> new path
-cd .claude/worktrees/<worktree>/frontend
+rwt doctor                       # each moved instance: old path -> new path, and how to re-point it
+cd <new path>/frontend           # as doctor prints it; develop's instance moves to the clone root
 pnpm dev:web                     # stop it once it is up; the sidecar now has the new path
 ```
 
 `rwt doctor` matches a stale sidecar to its new worktree by the worktree's
-`INSTANCE_NAME`, then by branch, then by directory name, and `rwt ls` repeats
-the warning while any remain. rwt only reads the sidecars and never edits
-them. Instances whose worktree really is gone are listed separately; those are
-the ones `--prune` is for.
+`INSTANCE_NAME`, then by the recorded branch, then (only for a sidecar with no
+branch) by directory name, and prints one of three fixes for each:
+
+- the `INSTANCE_NAME` matches: start `dev:web` there once;
+- the worktree has no `INSTANCE_NAME`: add `INSTANCE_NAME=<instance>` to its
+  `frontend/app/.env.development.local`, then start `dev:web` once;
+- the worktree runs a different instance: `dev:web` there cannot re-point this
+  one, so fix `worktreePath` in the sidecar by hand, or leave it out of
+  `--prune`.
+
+`rwt ls` repeats the warning while any remain. rwt only reads the sidecars and
+never edits them. Instances whose worktree really is gone are listed
+separately; those are the ones `--prune` is for.
 
 ## Commands
 
