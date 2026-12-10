@@ -380,7 +380,9 @@ worktree has the whole toolchain. A worktree warmed before that change just need
 its uv step re-run.
 
 It also passes `--python`, matched to the base's CI: `3.14t` (free-threaded) when
-`.github/workflows/rotki_ci.yml` sets `freethreaded: true`, otherwise `3.14+gil`,
+any workflow or action YAML under `.github/workflows` or `.github/actions` sets
+`freethreaded: true` (develop sets it in `.github/actions/setup-python-uv`),
+otherwise `3.14+gil`,
 with the version read from `.github/.env.ci`. No base ships a `.python-version`,
 and a bare request lets uv pick its newest managed build, which can be the
 free-threaded one; on a base whose lock still has packages without a
